@@ -1,0 +1,14 @@
+pipeline/cache/
+pipeline/.venv/
+pipeline/__pycache__/
+pipeline/**/__pycache__/
+*.pyc
+
+web/node_modules/
+web/dist/
+web/.vite/
+web/tsconfig.tsbuildinfo
+
+.DS_Store
+.env
+.env.local

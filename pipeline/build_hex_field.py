@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Aggregate LODES OD flows into a per-hex vector field.
+
+Input (from pipeline/cache/, produced by download_lodes.py):
+  - LODES OD CSVs per state
+  - TIGER block shapefiles per state
+
+Output: a packed binary file with one record per H3 hex (see HEX_FIELD_FORMAT
+below for the byte layout).
+
+dir uses math convention (0°=east, 90°=north). mag is the magnitude of the
+worker-weighted vector sum. coh ∈ [0, 1] is how unidirectional flows through
+the cell are: 1 = all flows parallel, 0 = they cancel out.
+
+Usage:
+    ./build_hex_field.py --region sf-bay --out ../web/public/data/sf-bay/hex-field.bin
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import struct
+import sys
+from pathlib import Path
+
+import h3
+import numpy as np
+import pandas as pd
+from pyogrio import read_dataframe
+from tqdm import tqdm
+
+from regions import Region, get_region, state_fips
+
+CACHE_DIR = Path(__file__).parent / "cache"
+
+# Binary format — kept in lock-step with web/src/hexField.ts.
+# Header: magic "CDHF", version, hex_count, h3_resolution (little-endian).
+HEX_FIELD_MAGIC = b"CDHF"
+HEX_FIELD_VERSION = 1
+HEX_FIELD_HEADER = struct.Struct("<4sIII")
+HEX_FIELD_RECORD_DTYPE = np.dtype(
+    [("h3_id", "<u8"), ("dir", "<f4"), ("mag", "<f4"), ("coh", "<f4")]
+)
+
+
+def load_od_rows(state: str, year: int, county_fips: tuple[str, ...]) -> pd.DataFrame:
+    """Read the state's OD CSV and keep only rows inside the region's counties."""
+    path = CACHE_DIR / f"{state}_od_main_JT00_{year}.csv.gz"
+    if not path.exists():
+        raise SystemExit(f"Missing {path}. Run download_lodes.py first.")
+
+    df = pd.read_csv(
+        path,
+        usecols=["w_geocode", "h_geocode", "S000"],
+        dtype={"w_geocode": "string", "h_geocode": "string", "S000": "int32"},
+    )
+
+    prefixes = tuple(county_fips)
+    in_region = df["h_geocode"].str.startswith(prefixes) & df[
+        "w_geocode"
+    ].str.startswith(prefixes)
+    return df.loc[in_region].reset_index(drop=True)
+
+
+def load_block_centroids(
+    state: str, year: int, county_fips: tuple[str, ...]
+) -> pd.DataFrame:
+    """Return a DataFrame with columns [geoid, lon, lat] for the region's blocks.
+
+    Uses TIGER's precomputed INTPTLON20 / INTPTLAT20 interior-point attributes
+    instead of recomputing centroids from polygon geometry — faster, no CRS
+    reprojection needed, and guaranteed to fall inside the block.
+    """
+    fips = state_fips(state)
+    zip_path = CACHE_DIR / f"tl_{year}_{fips}_tabblock20.zip"
+    if not zip_path.exists():
+        raise SystemExit(f"Missing {zip_path}. Run download_lodes.py first.")
+
+    df = read_dataframe(
+        f"zip://{zip_path}",
+        columns=["GEOID20", "COUNTYFP20", "INTPTLAT20", "INTPTLON20"],
+        read_geometry=False,
+    )
+    county_suffixes = {c[2:] for c in county_fips if c.startswith(fips)}
+    df = df.loc[df["COUNTYFP20"].isin(county_suffixes)]
+
+    return pd.DataFrame(
+        {
+            "geoid": df["GEOID20"].astype("string"),
+            "lat": pd.to_numeric(df["INTPTLAT20"]).to_numpy(dtype="float64"),
+            "lon": pd.to_numeric(df["INTPTLON20"]).to_numpy(dtype="float64"),
+        }
+    )
+
+
+def attach_coordinates(od: pd.DataFrame, centroids: pd.DataFrame) -> pd.DataFrame:
+    """Left-join origin and destination lat/lon onto each OD row."""
+    home = centroids.rename(
+        columns={"geoid": "h_geocode", "lon": "h_lon", "lat": "h_lat"}
+    )
+    work = centroids.rename(
+        columns={"geoid": "w_geocode", "lon": "w_lon", "lat": "w_lat"}
+    )
+    joined = od.merge(home, on="h_geocode", how="inner").merge(
+        work, on="w_geocode", how="inner"
+    )
+    return joined
+
+
+def compute_flow_vectors(df: pd.DataFrame) -> pd.DataFrame:
+    """Add mid_lat, mid_lon, and unit vector (ux, uy) per row.
+
+    ux, uy are in a local equirectangular frame: +x = east, +y = north. Scaling
+    by cos(lat) is applied to longitude differences so the vector is a true
+    compass direction rather than a lon/lat delta.
+    """
+    mid_lat = 0.5 * (df["h_lat"].to_numpy() + df["w_lat"].to_numpy())
+    mid_lon = 0.5 * (df["h_lon"].to_numpy() + df["w_lon"].to_numpy())
+    cos_lat = np.cos(np.radians(mid_lat))
+
+    dx = (df["w_lon"].to_numpy() - df["h_lon"].to_numpy()) * cos_lat
+    dy = df["w_lat"].to_numpy() - df["h_lat"].to_numpy()
+    norm = np.hypot(dx, dy)
+
+    # Drop same-block self-loops — they have no direction. Mask first so the
+    # division never sees a zero denominator.
+    keep = norm > 0
+    norm_k = norm[keep]
+    return pd.DataFrame(
+        {
+            "mid_lat": mid_lat[keep],
+            "mid_lon": mid_lon[keep],
+            "ux": dx[keep] / norm_k,
+            "uy": dy[keep] / norm_k,
+            "workers": df["S000"].to_numpy()[keep],
+        }
+    )
+
+
+def assign_hex(df: pd.DataFrame, resolution: int) -> pd.DataFrame:
+    """Add hex_id column using h3.latlng_to_cell on each midpoint."""
+    lats = df["mid_lat"].to_numpy()
+    lons = df["mid_lon"].to_numpy()
+    cells = [
+        h3.latlng_to_cell(float(lat), float(lon), resolution)
+        for lat, lon in tqdm(
+            zip(lats, lons), total=len(lats), desc="H3 binning", disable=None
+        )
+    ]
+    df = df.copy()
+    df["hex_id"] = cells
+    return df
+
+
+def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
+    """Vector-sum flows in each hex. Returns one row per hex."""
+    w = df["workers"].to_numpy()
+    weighted = pd.DataFrame(
+        {
+            "hex_id": df["hex_id"].to_numpy(),
+            "wx": w * df["ux"].to_numpy(),
+            "wy": w * df["uy"].to_numpy(),
+            "w": w,
+        }
+    )
+    grouped = weighted.groupby("hex_id", as_index=False).sum()
+    sum_x = grouped["wx"].to_numpy()
+    sum_y = grouped["wy"].to_numpy()
+    total_workers = grouped["w"].to_numpy()
+    magnitude = np.hypot(sum_x, sum_y)
+    # Avoid divide-by-zero for hexes where flows exactly cancel.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        coherence = np.where(total_workers > 0, magnitude / total_workers, 0.0)
+    direction_deg = np.degrees(np.arctan2(sum_y, sum_x))
+
+    return pd.DataFrame(
+        {
+            "hex_id": grouped["hex_id"],
+            "direction": direction_deg,
+            "magnitude": magnitude,
+            "coherence": coherence,
+        }
+    )
+
+
+def write_hex_field_binary(
+    hexes: pd.DataFrame,
+    *,
+    h3_resolution: int,
+    out_path: Path,
+) -> None:
+    """Serialize `hexes` to the packed binary format at `out_path`.
+
+    `hexes` must have columns hex_id (str, 15-char hex), direction, magnitude,
+    coherence. h3 cell IDs are converted to u64 via base-16 parse.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    header = HEX_FIELD_HEADER.pack(
+        HEX_FIELD_MAGIC, HEX_FIELD_VERSION, len(hexes), h3_resolution
+    )
+
+    records = np.empty(len(hexes), dtype=HEX_FIELD_RECORD_DTYPE)
+    records["h3_id"] = np.fromiter(
+        (int(h, 16) for h in hexes["hex_id"]), dtype="<u8", count=len(hexes)
+    )
+    records["dir"] = hexes["direction"].to_numpy(dtype="<f4")
+    records["mag"] = hexes["magnitude"].to_numpy(dtype="<f4")
+    records["coh"] = hexes["coherence"].to_numpy(dtype="<f4")
+
+    with out_path.open("wb") as f:
+        f.write(header)
+        f.write(records.tobytes())
+    print(f"Wrote {len(hexes)} hexes → {out_path} ({out_path.stat().st_size:,} bytes)")
+
+
+def update_manifest(
+    manifest_path: Path, region_name: str, region: Region
+) -> None:
+    """Merge this region into the frontend manifest."""
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    entries: dict = {}
+    if manifest_path.exists():
+        with manifest_path.open() as f:
+            loaded = json.load(f)
+        entries = {r["id"]: r for r in loaded.get("regions", [])}
+
+    entries[region_name] = {
+        "id": region_name,
+        "label": region.label,
+        "bbox": list(region.bbox),
+        # Path is relative to the manifest (which lives under /data/), so the
+        # frontend prepends DATA_ROOT to reach it.
+        "data": f"{region_name}/hex-field.bin",
+    }
+
+    ordered = sorted(entries.values(), key=lambda r: r["label"])
+    with manifest_path.open("w") as f:
+        json.dump({"regions": ordered}, f, indent=2)
+    print(f"Updated manifest: {manifest_path}")
+
+
+def run(region_name: str, out_path: Path, year: int) -> None:
+    region = get_region(region_name)
+
+    per_state_vectors: list[pd.DataFrame] = []
+    for state in region.states:
+        print(f"[{state}] loading OD rows")
+        od = load_od_rows(state, year, region.county_fips)
+        print(f"[{state}]   {len(od):,} rows after county filter")
+
+        print(f"[{state}] loading block centroids")
+        centroids = load_block_centroids(state, year, region.county_fips)
+        print(f"[{state}]   {len(centroids):,} blocks")
+
+        joined = attach_coordinates(od, centroids)
+        print(f"[{state}]   {len(joined):,} rows after centroid join")
+
+        per_state_vectors.append(compute_flow_vectors(joined))
+
+    flows = pd.concat(per_state_vectors, ignore_index=True)
+    print(f"Total directional flows: {len(flows):,}")
+
+    binned = assign_hex(flows, region.h3_resolution)
+    hexes = aggregate_by_hex(binned)
+
+    write_hex_field_binary(
+        hexes,
+        h3_resolution=region.h3_resolution,
+        out_path=out_path,
+    )
+
+    manifest_path = out_path.parent.parent / "manifest.json"
+    update_manifest(manifest_path, region_name, region)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", required=True)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--year", type=int, default=2022)
+    args = parser.parse_args(argv)
+    run(args.region, args.out.resolve(), args.year)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

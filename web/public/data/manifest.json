@@ -1,0 +1,15 @@
+{
+  "regions": [
+    {
+      "id": "sf-bay",
+      "label": "San Francisco Bay Area",
+      "bbox": [
+        -123.02,
+        36.89,
+        -121.21,
+        38.86
+      ],
+      "data": "sf-bay/hex-field.bin"
+    }
+  ]
+}

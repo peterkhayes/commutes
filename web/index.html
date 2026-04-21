@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Commuting Direction Map</title>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div id="controls">
+      <div class="control-row">
+        <label for="region-select">Region</label>
+        <select id="region-select"></select>
+      </div>
+      <div class="control-row">
+        <label>Time</label>
+        <div class="toggle" data-group="time" role="radiogroup" aria-label="Time of day">
+          <button data-time="morning" role="radio" aria-checked="true">Morning</button>
+          <button data-time="evening" role="radio" aria-checked="false">Evening</button>
+        </div>
+      </div>
+      <div class="control-row">
+        <label>Color</label>
+        <div class="toggle" data-group="color" role="radiogroup" aria-label="Color mode">
+          <button data-color="direction" role="radio" aria-checked="true">Bearing</button>
+          <button data-color="magnitude" role="radio" aria-checked="false">Volume</button>
+          <button data-color="coherence" role="radio" aria-checked="false">Coherence</button>
+        </div>
+      </div>
+      <div id="legend">
+        <div id="legend-swatch"></div>
+        <div id="legend-text"></div>
+        <div class="source">LODES 8 · TIGER/Line · OpenStreetMap</div>
+      </div>
+    </div>
+    <div id="tooltip" hidden></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

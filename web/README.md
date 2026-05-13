@@ -1,8 +1,9 @@
 # Web
 
 Vite + TypeScript static site. MapLibre basemap, deck.gl `IconLayer` arrow
-field overlay. All data is loaded from `public/data/` as static JSON produced
-by the `pipeline/` scripts.
+field overlay. Data is loaded from `public/data/`: `manifest.json` plus a
+packed `hex-field.bin` per region (schema in `../pipeline/README.md`),
+produced by the `pipeline/` scripts.
 
 ## Dev
 
@@ -12,7 +13,7 @@ npm run dev
 ```
 
 The dev server expects `public/data/manifest.json` and at least one region's
-`hex-field.json` to exist. Generate them by running the pipeline first — see
+`hex-field.bin` to exist. Generate them by running the pipeline first — see
 `../pipeline/README.md`.
 
 ## Build
@@ -29,9 +30,18 @@ prefix) in the environment.
 ## Entry points
 
 - `src/main.ts` — app bootstrap: creates the MapLibre map, loads the manifest,
-  attaches the deck.gl overlay, and wires controls.
+  attaches the deck.gl overlay, wires controls, and syncs URL hash state.
 - `src/VectorFieldLayer.ts` — builds the deck.gl `IconLayer` for a hex field.
-- `src/controls.ts` — binds the region dropdown and AM/PM toggle.
+- `src/controls.ts` — binds the region dropdown, AM/PM toggle, and color-mode
+  toggle.
+- `src/colormap.ts` — maps a hex to RGBA per color mode (direction / volume
+  / coherence).
+- `src/legend.ts` — updates the legend swatch + caption to match the current
+  color mode.
+- `src/urlState.ts` — encodes/decodes app state in the URL hash so a link
+  reproduces region, time, color mode, and viewport.
+- `src/hexField.ts` — reads `hex-field.bin` (header + record layout matches
+  `pipeline/build_hex_field.py`).
 - `src/arrow.ts` — draws the arrow sprite to a canvas at runtime (no binary
   asset to ship).
 - `src/basemap.ts` — MapLibre raster style pointed at Carto's dark basemap.

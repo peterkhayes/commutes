@@ -40,8 +40,8 @@ make data REGION=sf-east-bay  # ~5 min, validates Bay Bridge arrows
 make data REGION=sf-bay       # full metro, ~1 hr on first run
 ```
 
-First-run downloads total ~1 GB (LODES + TIGER + us-west Geofabrik PBF); all
-cached and reused thereafter. Set `OSM_DATA_DIR=/mnt/ext/osm` to put OSRM
+First-run downloads total ~1 GB (LODES + TIGER + California Geofabrik PBF);
+all cached and reused thereafter. Set `OSM_DATA_DIR=/mnt/ext/osm` to put OSRM
 artifacts (hundreds of MB per metro) on an external drive.
 
 `make data REGION=... BINNING=midpoint` skips OSRM and uses crow-flies

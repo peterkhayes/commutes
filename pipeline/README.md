@@ -43,12 +43,13 @@ Pipeline stages:
 
 1. **`download_lodes.py`** — fetch LODES OD CSVs + TIGER block shapefiles.
 2. **`osm_prepare.py`** — download the Geofabrik regional extract
-   (e.g. `us-west-latest.osm.pbf`) and clip it to the region's bbox via
+   (e.g. `california-latest.osm.pbf`) and clip it to the region's bbox via
    `osmium`.
 3. **`osrm-preprocess`** (Makefile) — run `osrm-extract / partition /
    customize` on the clipped PBF, producing `.osrm.*` artifacts.
 4. **`osrm-up` / `osrm-down`** — start/stop `osrm-routed` in the background
-   on localhost:5000 (PID file + log under `$OSM_DATA_DIR/`).
+   on localhost:5001 (PID file + log under `$OSM_DATA_DIR/`; override with
+   `OSRM_PORT=...` — 5000 collides with macOS AirPlay Receiver).
 5. **`route_tract_pairs.py`** — dedup OD rows to unique (home tract,
    work tract) pairs, query OSRM concurrently (httpx async), and write
    polylines + summed workers to `cache/routes/{region}-{year}.parquet`.
@@ -67,7 +68,8 @@ upstream OD data without waiting on routing.
   (hundreds of MB per metro, ~1 GB for `sf-bay`).
 
 Set either to a path on an external drive if local disk is tight. The
-Makefile exports `OSM_DATA_DIR` so docker-compose sees the same location.
+Makefile exports `OSM_DATA_DIR` so child processes (`osrm-extract` etc.) and
+direct `./script.py` invocations see the same location.
 
 ## Output schema
 
@@ -88,8 +90,9 @@ Round-tripped against `web/src/hexField.ts` by `tests/test_hex_field_io.py`.
 
 ## Adding a new metro
 
-1. Add a `Region` entry in `regions.py` with `county_fips`, `bbox`, and
-   `osm_source` (Geofabrik slug, e.g. `us-west`, `us-northeast`).
+1. Add a `Region` entry in `regions.py` with `states`, `county_fips`, `bbox`,
+   `h3_resolution`, `label`, and `osm_source` (Geofabrik slug, e.g.
+   `california`, `us-northeast`).
 2. `make data REGION=<name>`.
 
 No other changes required.

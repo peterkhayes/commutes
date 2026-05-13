@@ -2,14 +2,14 @@
 """Prepare an OSM PBF clipped to a region's bbox, ready for OSRM.
 
 Steps (all idempotent — existing outputs are skipped):
-  1. Download the Geofabrik parent extract (e.g. us-west-latest.osm.pbf).
-  2. Run osmium in Docker to clip the parent PBF to the region's bbox.
+  1. Download the Geofabrik parent extract (e.g. california-latest.osm.pbf).
+  2. Shell out to `osmium extract` to clip the parent PBF to the region's bbox.
 
 Output: $OSM_DATA_DIR/{region}.osm.pbf
 
 The Geofabrik PBF is shared across metros that reference the same osm_source
-(e.g. all west-coast regions share us-west-latest.osm.pbf), so downloading it
-once pays off across multiple metros.
+(e.g. all California regions share california-latest.osm.pbf), so downloading
+it once pays off across multiple metros.
 
 bbox is taken from `Region.bbox` — tight enough around each metro to keep
 OSRM preprocessed size manageable, loose enough to include freeway on-ramps

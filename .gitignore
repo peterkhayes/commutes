@@ -9,6 +9,11 @@ web/dist/
 web/.vite/
 web/tsconfig.tsbuildinfo
 
+# Dev-tier region outputs (sf-only, sf-east-bay) — see pipeline/regions.py.
+# They exercise routing plumbing but aren't shipped via manifest.json.
+web/public/data/sf-only/
+web/public/data/sf-east-bay/
+
 .DS_Store
 .env
 .env.local

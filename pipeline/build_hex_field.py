@@ -169,8 +169,13 @@ def assign_hex(df: pd.DataFrame, resolution: int) -> pd.DataFrame:
     return df
 
 
-def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
-    """Vector-sum flows in each hex. Returns one row per hex."""
+def partial_sums(df: pd.DataFrame) -> pd.DataFrame:
+    """Group per-row flows into per-hex (wx, wy, w) sums.
+
+    Output is one row per hex_id with the three summed fields. The sums are
+    additive across batches, which is what makes streaming aggregation
+    possible — see `aggregate_routes_streaming`.
+    """
     w = df["workers"].to_numpy()
     weighted = pd.DataFrame(
         {
@@ -180,7 +185,11 @@ def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
             "w": w,
         }
     )
-    grouped = weighted.groupby("hex_id", as_index=False).sum()
+    return weighted.groupby("hex_id", as_index=False).sum()
+
+
+def hex_field_from_sums(grouped: pd.DataFrame) -> pd.DataFrame:
+    """Turn per-hex (wx, wy, w) sums into (direction, magnitude, coherence)."""
     sum_x = grouped["wx"].to_numpy()
     sum_y = grouped["wy"].to_numpy()
     total_workers = grouped["w"].to_numpy()
@@ -198,6 +207,46 @@ def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
             "coherence": coherence,
         }
     )
+
+
+def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
+    """Vector-sum flows in each hex. Returns one row per hex.
+
+    Convenience composition for the midpoint binning path, which fits the
+    whole table in memory in a single pass.
+    """
+    return hex_field_from_sums(partial_sums(df))
+
+
+def aggregate_routes_streaming(
+    routes: pd.DataFrame,
+    resolution: int,
+    chunk_size: int = 20_000,
+) -> pd.DataFrame:
+    """Expand + hex-bin + aggregate routes in chunks to keep memory bounded.
+
+    Each chunk of N routes expands into roughly N × samples_per_route rows
+    (~200 for a Bay-scale metro at STEP_M=100). Materializing all of them
+    at once OOMs on metros the size of LA CSA. Instead, expand a chunk,
+    reduce it to a per-hex partial-sum frame, drop the intermediate, and
+    only concat the small partials at the end.
+    """
+    partials: list[pd.DataFrame] = []
+    n = len(routes)
+    for start in tqdm(
+        range(0, n, chunk_size),
+        desc="route chunks",
+        disable=None,
+    ):
+        chunk = routes.iloc[start : start + chunk_size]
+        flows = expand_routes(chunk)
+        binned = assign_hex(flows, resolution)
+        partials.append(partial_sums(binned))
+
+    combined = pd.concat(partials, ignore_index=True).groupby(
+        "hex_id", as_index=False
+    ).sum()
+    return hex_field_from_sums(combined)
 
 
 def write_hex_field_binary(
@@ -264,8 +313,10 @@ def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
         print(f"Loading routes parquet for {region_name}")
         routes = load_routes(region_name, year)
         print(f"  {len(routes):,} routed tract-pairs")
-        flows = expand_routes(routes)
-        print(f"Expanded to {len(flows):,} resampled rows")
+        # Stream the expansion + binning per-chunk so peak memory stays
+        # bounded by chunk size rather than total resampled rows (~700M on
+        # an LA-sized metro would otherwise OOM).
+        hexes = aggregate_routes_streaming(routes, region.h3_resolution)
     elif binning == "midpoint":
         per_state_vectors: list[pd.DataFrame] = []
         for state in region.states:
@@ -284,11 +335,10 @@ def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
 
         flows = pd.concat(per_state_vectors, ignore_index=True)
         print(f"Total directional flows: {len(flows):,}")
+        binned = assign_hex(flows, region.h3_resolution)
+        hexes = aggregate_by_hex(binned)
     else:
         raise SystemExit(f"Unknown binning mode: {binning!r}")
-
-    binned = assign_hex(flows, region.h3_resolution)
-    hexes = aggregate_by_hex(binned)
 
     write_hex_field_binary(
         hexes,

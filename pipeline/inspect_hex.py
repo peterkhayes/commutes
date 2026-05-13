@@ -33,13 +33,18 @@ from regions import Region, get_region
 COUNTY_NAMES: dict[str, str] = {
     "06001": "Alameda",
     "06013": "Contra Costa",
+    "06037": "Los Angeles",
     "06041": "Marin",
     "06055": "Napa",
+    "06059": "Orange",
+    "06065": "Riverside",
+    "06071": "San Bernardino",
     "06075": "San Francisco",
     "06081": "San Mateo",
     "06085": "Santa Clara",
     "06095": "Solano",
     "06097": "Sonoma",
+    "06111": "Ventura",
 }
 
 

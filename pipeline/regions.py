@@ -72,6 +72,25 @@ REGIONS: dict[str, Region] = {
         label="San Francisco Bay Area",
         osm_source="california",
     ),
+    # LA–Long Beach–Anaheim CSA. The 5 counties span 200 mi east-west, but the
+    # bbox is clipped well west of the Joshua Tree / Mojave parts of Riverside
+    # and San Bernardino — those reach to the AZ border and are empty desert
+    # for commuting purposes. The eastern cutoff covers Palm Desert; anything
+    # further out has no meaningful LODES flow.
+    "la-csa": Region(
+        states=("ca",),
+        bbox=(-119.6, 33.4, -116.5, 35.2),
+        h3_resolution=8,
+        county_fips=(
+            "06037",  # Los Angeles
+            "06059",  # Orange
+            "06065",  # Riverside
+            "06071",  # San Bernardino
+            "06111",  # Ventura
+        ),
+        label="Los Angeles CSA",
+        osm_source="california",
+    ),
 }
 
 

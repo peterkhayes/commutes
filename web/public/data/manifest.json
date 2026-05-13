@@ -1,6 +1,17 @@
 {
   "regions": [
     {
+      "id": "la-csa",
+      "label": "Los Angeles CSA",
+      "bbox": [
+        -119.6,
+        33.4,
+        -116.5,
+        35.2
+      ],
+      "data": "la-csa/hex-field.bin"
+    },
+    {
       "id": "sf-bay",
       "label": "San Francisco Bay Area",
       "bbox": [

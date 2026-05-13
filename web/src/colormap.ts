@@ -57,13 +57,16 @@ function hslToRgb(h: number, s: number, l: number): RGB {
   ];
 }
 
-/** Sequential ramp tuned for a light basemap: pale blue → teal → deep red.
- *  All three stops have enough contrast against white that even the low end
- *  remains legible. Dark = high value (warmer + more saturated). */
+/** Sequential ramp tuned for a light basemap: pale blue → blue → purple → red.
+ *  Going through purple instead of straight teal-to-red dodges the muddy
+ *  brown midpoint that direct RGB interpolation produces between teal
+ *  (35,140,175) and red (180,40,50). Dark = high value. */
 const SEQUENTIAL_STOPS: readonly RGB[] = [
-  [190, 210, 225],
-  [35, 140, 175],
-  [180, 40, 50],
+  [195, 215, 230],   // pale cool blue (low)
+  [80, 130, 200],    // strong blue
+  [140, 70, 175],    // purple
+  [205, 55, 75],     // bright red
+  [135, 25, 35],     // deep red (high)
 ];
 
 function sequential(t: number): RGB {
@@ -104,7 +107,11 @@ export function colorFor(hex: Hex, ctx: ColorContext): [number, number, number, 
       return [r, g, b, alpha];
     }
     case "coherence": {
-      const [r, g, b] = sequential(hex.coh);
+      // Real corridors top out around coh ≈ 0.6 (Bay Bridge: 0.55), so a
+      // linear lookup leaves the most informative cells stranded in the cool
+      // blue half of the ramp. Sqrt-warp pushes mid-coherence into the red
+      // end: 0.55 → 0.74, 0.30 → 0.55.
+      const [r, g, b] = sequential(Math.sqrt(hex.coh));
       return [r, g, b, alpha];
     }
   }

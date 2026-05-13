@@ -9,6 +9,7 @@ import { initControls, type ControlsState } from "./controls";
 import { parseHexField } from "./hexField";
 import { updateLegend } from "./legend";
 import type { Hex, HexField, Manifest, RegionEntry } from "./types";
+import { readUrlState, writeUrlState } from "./urlState";
 import {
   magnitudeScale,
   sizeScaleForZoom,
@@ -55,13 +56,28 @@ async function main(): Promise<void> {
     throw new Error("Manifest contains no regions — run the pipeline first.");
   }
 
-  const initialRegion = manifest.regions[0]!;
-  const map = new MapLibreMap({
-    container: "map",
-    style: BASEMAP_STYLE,
-    bounds: bboxBounds(initialRegion.bbox),
-    attributionControl: { compact: true },
-  });
+  const url = readUrlState();
+  const initialRegion =
+    manifest.regions.find((r) => r.id === url.regionId) ??
+    manifest.regions[0]!;
+
+  // If the URL carries a view, honour it; otherwise frame the initial region.
+  // Two separate constructor branches because MapLibre's `center`/`zoom` and
+  // `bounds` options are mutually exclusive.
+  const map = url.view
+    ? new MapLibreMap({
+        container: "map",
+        style: BASEMAP_STYLE,
+        center: [url.view.lng, url.view.lat],
+        zoom: url.view.zoom,
+        attributionControl: { compact: true },
+      })
+    : new MapLibreMap({
+        container: "map",
+        style: BASEMAP_STYLE,
+        bounds: bboxBounds(initialRegion.bbox),
+        attributionControl: { compact: true },
+      });
 
   const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
   map.addControl(overlay);
@@ -89,7 +105,10 @@ async function main(): Promise<void> {
     updateLegend(state.colorMode);
   };
 
-  const loadRegion = async (state: ControlsState): Promise<void> => {
+  const loadRegion = async (
+    state: ControlsState,
+    { fitView }: { fitView: boolean },
+  ): Promise<void> => {
     const entry = manifest.regions.find((r) => r.id === state.regionId);
     if (!entry) throw new Error(`Unknown region ${state.regionId}`);
 
@@ -101,35 +120,55 @@ async function main(): Promise<void> {
     }
     currentField = parseHexField(await res.arrayBuffer());
     currentScale = magnitudeScale(currentField.hexes);
-    map.fitBounds(bboxBounds(entry.bbox), { padding: 20, duration: 600 });
+    if (fitView) {
+      map.fitBounds(bboxBounds(entry.bbox), { padding: 20, duration: 600 });
+    }
     render(state);
   };
 
   const state: ControlsState = {
     regionId: initialRegion.id,
-    time: "morning",
-    colorMode: "volume",
+    time: url.time ?? "morning",
+    colorMode: url.colorMode ?? "coherence",
+  };
+
+  const syncUrl = (): void => {
+    const center = map.getCenter();
+    writeUrlState({
+      regionId: state.regionId,
+      time: state.time,
+      colorMode: state.colorMode,
+      view: { lng: center.lng, lat: center.lat, zoom: map.getZoom() },
+    });
   };
 
   initControls(manifest, state, {
     onChange: (next) => {
       const regionChanged = next.regionId !== state.regionId;
       Object.assign(state, next);
+      // Region change re-frames the map; control-only changes keep the view.
       if (regionChanged) {
-        void loadRegion(state);
+        void loadRegion(state, { fitView: true });
       } else {
         render(state);
       }
+      syncUrl();
     },
   });
 
   await new Promise<void>((resolve) => map.once("load", () => resolve()));
-  await loadRegion(state);
+  // Initial map view is already set from URL or region bbox in the constructor
+  // above — don't fit again here or we'd lose a URL-supplied view.
+  await loadRegion(state, { fitView: false });
+  syncUrl();
 
   // Re-render on zoom so arrow sizes track the current view. `zoom` fires
   // continuously during gestures; deck.gl is fine with that — only sizeScale
   // (a uniform) changes, not the per-instance accessors.
   map.on("zoom", () => render(state));
+  // `moveend` fires once when the camera settles after a pan / zoom / fitBounds
+  // — naturally throttled, so no extra debounce needed for URL writes.
+  map.on("moveend", syncUrl);
 }
 
 main().catch((err) => {

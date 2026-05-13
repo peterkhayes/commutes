@@ -30,9 +30,11 @@ import pandas as pd
 from pyogrio import read_dataframe
 from tqdm import tqdm
 
+from paths import CACHE_DIR
 from regions import Region, get_region, state_fips
+from resample_routes import expand_routes
 
-CACHE_DIR = Path(__file__).parent / "cache"
+ROUTES_DIR = CACHE_DIR / "routes"
 
 # Binary format — kept in lock-step with web/src/hexField.ts.
 # Header: magic "CDHF", version, hex_count, h3_resolution (little-endian).
@@ -138,6 +140,20 @@ def compute_flow_vectors(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def load_routes(region_name: str, year: int) -> pd.DataFrame:
+    """Read routed tract-pair polylines produced by `route_tract_pairs.py`.
+
+    Returns a DataFrame with columns `polyline` (list of [lat, lon] pairs) and
+    `workers` (float, pre-summed over block pairs sharing the same tract pair).
+    """
+    path = ROUTES_DIR / f"{region_name}-{year}.parquet"
+    if not path.exists():
+        raise SystemExit(
+            f"Missing {path}. Run `make route REGION={region_name}` first."
+        )
+    return pd.read_parquet(path)
+
+
 def assign_hex(df: pd.DataFrame, resolution: int) -> pd.DataFrame:
     """Add hex_id column using h3.latlng_to_cell on each midpoint."""
     lats = df["mid_lat"].to_numpy()
@@ -241,26 +257,35 @@ def update_manifest(
     print(f"Updated manifest: {manifest_path}")
 
 
-def run(region_name: str, out_path: Path, year: int) -> None:
+def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
     region = get_region(region_name)
 
-    per_state_vectors: list[pd.DataFrame] = []
-    for state in region.states:
-        print(f"[{state}] loading OD rows")
-        od = load_od_rows(state, year, region.county_fips)
-        print(f"[{state}]   {len(od):,} rows after county filter")
+    if binning == "route":
+        print(f"Loading routes parquet for {region_name}")
+        routes = load_routes(region_name, year)
+        print(f"  {len(routes):,} routed tract-pairs")
+        flows = expand_routes(routes)
+        print(f"Expanded to {len(flows):,} resampled rows")
+    elif binning == "midpoint":
+        per_state_vectors: list[pd.DataFrame] = []
+        for state in region.states:
+            print(f"[{state}] loading OD rows")
+            od = load_od_rows(state, year, region.county_fips)
+            print(f"[{state}]   {len(od):,} rows after county filter")
 
-        print(f"[{state}] loading block centroids")
-        centroids = load_block_centroids(state, year, region.county_fips)
-        print(f"[{state}]   {len(centroids):,} blocks")
+            print(f"[{state}] loading block centroids")
+            centroids = load_block_centroids(state, year, region.county_fips)
+            print(f"[{state}]   {len(centroids):,} blocks")
 
-        joined = attach_coordinates(od, centroids)
-        print(f"[{state}]   {len(joined):,} rows after centroid join")
+            joined = attach_coordinates(od, centroids)
+            print(f"[{state}]   {len(joined):,} rows after centroid join")
 
-        per_state_vectors.append(compute_flow_vectors(joined))
+            per_state_vectors.append(compute_flow_vectors(joined))
 
-    flows = pd.concat(per_state_vectors, ignore_index=True)
-    print(f"Total directional flows: {len(flows):,}")
+        flows = pd.concat(per_state_vectors, ignore_index=True)
+        print(f"Total directional flows: {len(flows):,}")
+    else:
+        raise SystemExit(f"Unknown binning mode: {binning!r}")
 
     binned = assign_hex(flows, region.h3_resolution)
     hexes = aggregate_by_hex(binned)
@@ -280,8 +305,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--region", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--year", type=int, default=2022)
+    parser.add_argument(
+        "--binning",
+        choices=("route", "midpoint"),
+        default="route",
+        help="route: use OSRM polylines (needs make route first). "
+        "midpoint: crow-flies midpoint, faster dev path.",
+    )
     args = parser.parse_args(argv)
-    run(args.region, args.out.resolve(), args.year)
+    run(args.region, args.out.resolve(), args.year, args.binning)
     return 0
 
 

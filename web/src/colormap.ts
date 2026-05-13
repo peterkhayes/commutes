@@ -1,6 +1,6 @@
 import type { Hex } from "./types";
 
-export type ColorMode = "direction" | "magnitude" | "coherence";
+export type ColorMode = "direction" | "volume" | "coherence";
 
 export type RGB = [number, number, number];
 
@@ -98,7 +98,7 @@ export function colorFor(hex: Hex, ctx: ColorContext): [number, number, number, 
       const [r, g, b] = hueForDirection(hex.dir + ctx.directionOffset);
       return [r, g, b, alpha];
     }
-    case "magnitude": {
+    case "volume": {
       const t = Math.log1p(hex.mag) / Math.log1p(ctx.magnitudeScale);
       const [r, g, b] = sequential(t);
       return [r, g, b, alpha];

@@ -108,7 +108,7 @@ async function main(): Promise<void> {
   const state: ControlsState = {
     regionId: initialRegion.id,
     time: "morning",
-    colorMode: "direction",
+    colorMode: "volume",
   };
 
   initControls(manifest, state, {

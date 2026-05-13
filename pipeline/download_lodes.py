@@ -17,9 +17,9 @@ from pathlib import Path
 import requests
 from tqdm import tqdm
 
+from paths import CACHE_DIR
 from regions import get_region, state_fips
 
-CACHE_DIR = Path(__file__).parent / "cache"
 DEFAULT_YEAR = 2022
 
 LODES_OD_URL = (

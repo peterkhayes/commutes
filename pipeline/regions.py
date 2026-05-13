@@ -24,9 +24,36 @@ class Region:
     county_fips: tuple[str, ...]
     # Human-readable label shown in the region dropdown.
     label: str
+    # Geofabrik regional OSM extract slug (e.g. "us-west"). Used by the road
+    # routing pipeline to fetch the parent PBF before clipping to the region's
+    # county polygons. None for regions that don't need routing.
+    osm_source: str | None = None
 
 
 REGIONS: dict[str, Region] = {
+    # Dev-tier: a single county (San Francisco). ~30 sec routing, ~80 MB OSRM —
+    # the fast loop for exercising the routing plumbing. No bridges.
+    "sf-only": Region(
+        states=("ca",),
+        bbox=(-122.52, 37.70, -122.35, 37.83),
+        h3_resolution=8,
+        county_fips=("06075",),  # San Francisco
+        label="San Francisco (city)",
+        osm_source="california",
+    ),
+    # Dev-tier: SF + Alameda, enough to validate Bay Bridge arrows and the
+    # disappearance of offshore-midpoint artifacts.
+    "sf-east-bay": Region(
+        states=("ca",),
+        bbox=(-122.52, 37.45, -121.85, 37.91),
+        h3_resolution=8,
+        county_fips=(
+            "06001",  # Alameda
+            "06075",  # San Francisco
+        ),
+        label="SF + East Bay",
+        osm_source="california",
+    ),
     "sf-bay": Region(
         states=("ca",),
         bbox=(-123.02, 36.89, -121.21, 38.86),
@@ -43,6 +70,7 @@ REGIONS: dict[str, Region] = {
             "06097",  # Sonoma
         ),
         label="San Francisco Bay Area",
+        osm_source="california",
     ),
 }
 

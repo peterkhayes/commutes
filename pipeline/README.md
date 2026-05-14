@@ -55,7 +55,10 @@ Pipeline stages:
    polylines + summed workers to `cache/routes/{region}-{year}.parquet`.
 6. **`build_hex_field.py --binning route`** — load the routes parquet,
    resample every polyline into (sample, tangent) rows
-   (`resample_routes.py`), hex-bin them, and write `hex-field.bin`.
+   (`resample_routes.py`), hex-bin at each H3 resolution declared on the
+   Region, and write one `hex-field-r{N}.bin` per LOD into the region's
+   data directory. The finest cell IDs are computed once via
+   `h3.latlng_to_cell` and coarser tiers derived with `cell_to_parent`.
 
 `--binning midpoint` stays available as a fast path that skips OSRM entirely
 and uses the original crow-flies midpoint — useful for sanity-checking the
@@ -73,7 +76,9 @@ direct `./script.py` invocations see the same location.
 
 ## Output schema
 
-`hex-field.bin` — packed little-endian:
+One `hex-field-r{N}.bin` per H3 resolution declared on the Region, packed
+little-endian. The frontend manifest's `lods` array points at each file;
+zoom level picks which one to render.
 
 ```
 header: magic="CDHF" (4B) | version=u32 | hex_count=u32 | h3_resolution=u32   (16 B)
@@ -91,8 +96,9 @@ Round-tripped against `web/src/hexField.ts` by `tests/test_hex_field_io.py`.
 ## Adding a new metro
 
 1. Add a `Region` entry in `regions.py` with `states`, `county_fips`, `bbox`,
-   `h3_resolution`, `label`, and `osm_source` (Geofabrik slug, e.g.
-   `california`, `us-northeast`).
+   `h3_resolutions` (tuple of resolutions to bin at, finest-first; see the
+   existing regions for the default ladder), `label`, and `osm_source`
+   (Geofabrik slug, e.g. `california`, `us-northeast`).
 2. `make data REGION=<name>`.
 
 No other changes required.

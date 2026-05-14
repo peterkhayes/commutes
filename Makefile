@@ -10,7 +10,7 @@ TOP     ?= 15
 BINNING ?= route
 PYTHON  ?= pipeline/.venv/bin/python
 PIP     ?= pipeline/.venv/bin/pip
-DATA_OUT = web/public/data/$(REGION)/hex-field.bin
+DATA_OUT = web/public/data/$(REGION)
 
 # OSM_DATA_DIR controls where PBFs + .osrm.* artifacts live. Defaults to
 # pipeline/cache/osm; override to point at an external drive. pipeline/paths.py
@@ -42,7 +42,7 @@ help:
 	@echo ""
 	@echo "  data               full pipeline: download → route → build-data"
 	@echo "  download           download LODES + TIGER for REGION"
-	@echo "  build-data         aggregate cached data into hex-field.bin"
+	@echo "  build-data         aggregate cached data into per-LOD hex-field binaries"
 	@echo "  inspect            break down flows for a hex — needs HEX=<h3id>"
 	@echo ""
 	@echo "  osm-prepare        download + clip OSM PBF for REGION"

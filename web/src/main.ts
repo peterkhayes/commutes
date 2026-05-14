@@ -16,6 +16,33 @@ import {
   vectorFieldLayer,
 } from "./VectorFieldLayer";
 
+interface LoadedLod {
+  resolution: number;
+  field: HexField;
+  /** Cached 95th-percentile magnitude — used to normalize arrow lengths
+   *  within this LOD. Computed once on load. */
+  scale: number;
+}
+
+/** Map current zoom to the desired H3 resolution, then return the loaded
+ *  LOD whose resolution is closest to that target.
+ *
+ * Thresholds picked so the arrow density on screen stays roughly constant:
+ * each +2 zoom levels roughly doubles linear resolution, and each +1 H3
+ * resolution roughly halves cell width, so one H3 step per ~2 zoom steps. */
+function pickLod(zoom: number, lods: readonly LoadedLod[]): LoadedLod {
+  let desired: number;
+  if (zoom >= 11) desired = 8;
+  else if (zoom >= 9) desired = 7;
+  else if (zoom >= 7) desired = 6;
+  else desired = 5;
+  return lods.reduce((best, l) =>
+    Math.abs(l.resolution - desired) < Math.abs(best.resolution - desired)
+      ? l
+      : best,
+  );
+}
+
 const DATA_ROOT = `${import.meta.env.BASE_URL}data/`;
 
 async function fetchJson<T>(path: string): Promise<T> {
@@ -82,18 +109,18 @@ async function main(): Promise<void> {
   const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
   map.addControl(overlay);
 
-  let currentField: HexField | null = null;
-  let currentScale = 1;
+  let currentLods: LoadedLod[] = [];
 
   const render = (state: ControlsState): void => {
-    if (!currentField) return;
+    if (currentLods.length === 0) return;
+    const lod = pickLod(map.getZoom(), currentLods);
     overlay.setProps({
       layers: [
         vectorFieldLayer({
-          hexes: currentField.hexes,
+          hexes: lod.field.hexes,
           time: state.time,
           colorMode: state.colorMode,
-          magnitudeScale: currentScale,
+          magnitudeScale: lod.scale,
           sizeScale: sizeScaleForZoom(map.getZoom()),
           onHover: (hex, pixel) => {
             if (hex && pixel) showTooltip(hex, pixel);
@@ -112,14 +139,24 @@ async function main(): Promise<void> {
     const entry = manifest.regions.find((r) => r.id === state.regionId);
     if (!entry) throw new Error(`Unknown region ${state.regionId}`);
 
-    const res = await fetch(`${DATA_ROOT}${entry.data}`);
-    if (!res.ok) {
-      throw new Error(
-        `Failed to fetch ${entry.data}: ${res.status} ${res.statusText}`,
-      );
-    }
-    currentField = parseHexField(await res.arrayBuffer());
-    currentScale = magnitudeScale(currentField.hexes);
+    // Fetch every LOD in parallel; total size per region is well under 1 MB
+    // so eager loading buys instant zoom transitions for trivial bandwidth.
+    currentLods = await Promise.all(
+      entry.lods.map(async (lod): Promise<LoadedLod> => {
+        const res = await fetch(`${DATA_ROOT}${lod.data}`);
+        if (!res.ok) {
+          throw new Error(
+            `Failed to fetch ${lod.data}: ${res.status} ${res.statusText}`,
+          );
+        }
+        const field = parseHexField(await res.arrayBuffer());
+        return {
+          resolution: lod.resolution,
+          field,
+          scale: magnitudeScale(field.hexes),
+        };
+      }),
+    );
     if (fitView) {
       map.fitBounds(bboxBounds(entry.bbox), { padding: 20, duration: 600 });
     }

@@ -2,8 +2,8 @@
 
 The output DataFrame has the same shape as
 `build_hex_field.compute_flow_vectors` — mid_lat, mid_lon, ux, uy, workers —
-so it drops straight into `assign_hex` + `aggregate_by_hex` without touching
-the aggregation / binary-format layers.
+so it drops straight into `assign_hex_columns` + `partial_sums_at` without
+touching the aggregation / binary-format layers.
 
 Coordinates use an equirectangular frame: +x = east, +y = north, with a
 cos(lat) scaling applied to longitude so tangents are true compass directions.

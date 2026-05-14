@@ -1,9 +1,11 @@
 # Web
 
 Vite + TypeScript static site. MapLibre basemap, deck.gl `IconLayer` arrow
-field overlay. Data is loaded from `public/data/`: `manifest.json` plus a
-packed `hex-field.bin` per region (schema in `../pipeline/README.md`),
-produced by the `pipeline/` scripts.
+field overlay. Data is loaded from `public/data/`: `manifest.json` plus one
+packed `hex-field-r{N}.bin` per region per H3 resolution (schema in
+`../pipeline/README.md`), produced by the `pipeline/` scripts. The frontend
+picks among LODs by zoom — coarser cells at lower zooms keep the field
+legible at metro overview scale.
 
 ## Dev
 
@@ -13,8 +15,8 @@ npm run dev
 ```
 
 The dev server expects `public/data/manifest.json` and at least one region's
-`hex-field.bin` to exist. Generate them by running the pipeline first — see
-`../pipeline/README.md`.
+per-LOD `hex-field-r{N}.bin` files to exist. Generate them by running the
+pipeline first — see `../pipeline/README.md`.
 
 ## Build
 

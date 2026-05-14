@@ -15,13 +15,21 @@ export interface HexField {
   hexes: Hex[];
 }
 
+export interface LodEntry {
+  /** H3 resolution this LOD was binned at. */
+  resolution: number;
+  /** Path (relative to /data/) of this LOD's hex-field binary. */
+  data: string;
+}
+
 export interface RegionEntry {
   id: string;
   label: string;
   /** [west, south, east, north] in degrees. */
   bbox: [number, number, number, number];
-  /** Path (relative to /data/) of the hex-field binary. */
-  data: string;
+  /** Per-LOD hex-field binaries, listed finest-first. The frontend picks
+   *  among them by zoom. */
+  lods: LodEntry[];
 }
 
 export interface Manifest {

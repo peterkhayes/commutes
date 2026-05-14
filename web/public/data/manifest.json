@@ -9,7 +9,24 @@
         -116.5,
         35.2
       ],
-      "data": "la-csa/hex-field.bin"
+      "lods": [
+        {
+          "resolution": 8,
+          "data": "la-csa/hex-field-r8.bin"
+        },
+        {
+          "resolution": 7,
+          "data": "la-csa/hex-field-r7.bin"
+        },
+        {
+          "resolution": 6,
+          "data": "la-csa/hex-field-r6.bin"
+        },
+        {
+          "resolution": 5,
+          "data": "la-csa/hex-field-r5.bin"
+        }
+      ]
     },
     {
       "id": "sf-bay",
@@ -20,7 +37,24 @@
         -121.21,
         38.86
       ],
-      "data": "sf-bay/hex-field.bin"
+      "lods": [
+        {
+          "resolution": 8,
+          "data": "sf-bay/hex-field-r8.bin"
+        },
+        {
+          "resolution": 7,
+          "data": "sf-bay/hex-field-r7.bin"
+        },
+        {
+          "resolution": 6,
+          "data": "sf-bay/hex-field-r6.bin"
+        },
+        {
+          "resolution": 5,
+          "data": "sf-bay/hex-field-r5.bin"
+        }
+      ]
     }
   ]
 }

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Aggregate LODES OD flows into a per-hex vector field.
+"""Aggregate LODES OD flows into per-hex vector fields, one per LOD.
 
 Input (from pipeline/cache/, produced by download_lodes.py):
   - LODES OD CSVs per state
   - TIGER block shapefiles per state
 
-Output: a packed binary file with one record per H3 hex (see HEX_FIELD_FORMAT
-below for the byte layout).
+Output: one packed binary per H3 resolution declared on the Region (see the
+HEX_FIELD_* constants below for the byte layout), written as
+`hex-field-r{N}.bin` in the output directory. The frontend picks among them
+based on zoom.
 
 dir uses math convention (0°=east, 90°=north). mag is the magnitude of the
 worker-weighted vector sum. coh ∈ [0, 1] is how unidirectional flows through
 the cell are: 1 = all flows parallel, 0 = they cancel out.
 
 Usage:
-    ./build_hex_field.py --region sf-bay --out ../web/public/data/sf-bay/hex-field.bin
+    ./build_hex_field.py --region sf-bay --out ../web/public/data/sf-bay
 """
 
 from __future__ import annotations
@@ -154,32 +156,46 @@ def load_routes(region_name: str, year: int) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def assign_hex(df: pd.DataFrame, resolution: int) -> pd.DataFrame:
-    """Add hex_id column using h3.latlng_to_cell on each midpoint."""
+def assign_hex_columns(
+    df: pd.DataFrame, resolutions: tuple[int, ...]
+) -> pd.DataFrame:
+    """Bin midpoints at every resolution; one `hex_r{N}` column per LOD.
+
+    H3 cells at the finest resolution are computed once via latlng_to_cell;
+    coarser tiers are derived with cell_to_parent, which is far cheaper than
+    re-projecting at each level.
+    """
+    finest = max(resolutions)
     lats = df["mid_lat"].to_numpy()
     lons = df["mid_lon"].to_numpy()
-    cells = [
-        h3.latlng_to_cell(float(lat), float(lon), resolution)
+    fine = [
+        h3.latlng_to_cell(float(lat), float(lon), finest)
         for lat, lon in tqdm(
-            zip(lats, lons), total=len(lats), desc="H3 binning", disable=None
+            zip(lats, lons),
+            total=len(lats),
+            desc=f"H3 binning r{finest}",
+            disable=None,
         )
     ]
-    df = df.copy()
-    df["hex_id"] = cells
-    return df
+    out = df.copy()
+    for r in resolutions:
+        out[f"hex_r{r}"] = (
+            fine if r == finest else [h3.cell_to_parent(c, r) for c in fine]
+        )
+    return out
 
 
-def partial_sums(df: pd.DataFrame) -> pd.DataFrame:
-    """Group per-row flows into per-hex (wx, wy, w) sums.
+def partial_sums_at(df: pd.DataFrame, resolution: int) -> pd.DataFrame:
+    """Group per-row flows into per-hex (wx, wy, w) sums at one resolution.
 
-    Output is one row per hex_id with the three summed fields. The sums are
-    additive across batches, which is what makes streaming aggregation
-    possible — see `aggregate_routes_streaming`.
+    Reads from the `hex_r{resolution}` column produced by
+    `assign_hex_columns`. The sums are additive across batches, which is what
+    makes streaming aggregation possible — see `aggregate_routes_streaming`.
     """
     w = df["workers"].to_numpy()
     weighted = pd.DataFrame(
         {
-            "hex_id": df["hex_id"].to_numpy(),
+            "hex_id": df[f"hex_r{resolution}"].to_numpy(),
             "wx": w * df["ux"].to_numpy(),
             "wy": w * df["uy"].to_numpy(),
             "w": w,
@@ -209,29 +225,32 @@ def hex_field_from_sums(grouped: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def aggregate_by_hex(df: pd.DataFrame) -> pd.DataFrame:
-    """Vector-sum flows in each hex. Returns one row per hex.
+def aggregate_flows(
+    flows: pd.DataFrame, resolutions: tuple[int, ...]
+) -> dict[int, pd.DataFrame]:
+    """Bin in-memory flows at each resolution and return one hex field per LOD.
 
     Convenience composition for the midpoint binning path, which fits the
     whole table in memory in a single pass.
     """
-    return hex_field_from_sums(partial_sums(df))
+    binned = assign_hex_columns(flows, resolutions)
+    return {r: hex_field_from_sums(partial_sums_at(binned, r)) for r in resolutions}
 
 
 def aggregate_routes_streaming(
     routes: pd.DataFrame,
-    resolution: int,
+    resolutions: tuple[int, ...],
     chunk_size: int = 20_000,
-) -> pd.DataFrame:
-    """Expand + hex-bin + aggregate routes in chunks to keep memory bounded.
+) -> dict[int, pd.DataFrame]:
+    """Expand + hex-bin + aggregate routes in chunks, at every resolution.
 
     Each chunk of N routes expands into roughly N × samples_per_route rows
     (~200 for a Bay-scale metro at STEP_M=100). Materializing all of them
-    at once OOMs on metros the size of LA CSA. Instead, expand a chunk,
-    reduce it to a per-hex partial-sum frame, drop the intermediate, and
-    only concat the small partials at the end.
+    at once OOMs on metros the size of LA CSA. Instead, expand a chunk, bin
+    it at every resolution, reduce to per-hex partial sums, drop the
+    intermediate, and only concat the small partials at the end.
     """
-    partials: list[pd.DataFrame] = []
+    partials: dict[int, list[pd.DataFrame]] = {r: [] for r in resolutions}
     n = len(routes)
     for start in tqdm(
         range(0, n, chunk_size),
@@ -240,13 +259,18 @@ def aggregate_routes_streaming(
     ):
         chunk = routes.iloc[start : start + chunk_size]
         flows = expand_routes(chunk)
-        binned = assign_hex(flows, resolution)
-        partials.append(partial_sums(binned))
+        binned = assign_hex_columns(flows, resolutions)
+        for r in resolutions:
+            partials[r].append(partial_sums_at(binned, r))
 
-    combined = pd.concat(partials, ignore_index=True).groupby(
-        "hex_id", as_index=False
-    ).sum()
-    return hex_field_from_sums(combined)
+    return {
+        r: hex_field_from_sums(
+            pd.concat(parts, ignore_index=True)
+            .groupby("hex_id", as_index=False)
+            .sum()
+        )
+        for r, parts in partials.items()
+    }
 
 
 def write_hex_field_binary(
@@ -281,9 +305,12 @@ def write_hex_field_binary(
 
 
 def update_manifest(
-    manifest_path: Path, region_name: str, region: Region
+    manifest_path: Path,
+    region_name: str,
+    region: Region,
+    lods: list[tuple[int, str]],
 ) -> None:
-    """Merge this region into the frontend manifest."""
+    """Merge this region into the frontend manifest with per-LOD data paths."""
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     entries: dict = {}
     if manifest_path.exists():
@@ -295,9 +322,10 @@ def update_manifest(
         "id": region_name,
         "label": region.label,
         "bbox": list(region.bbox),
-        # Path is relative to the manifest (which lives under /data/), so the
-        # frontend prepends DATA_ROOT to reach it.
-        "data": f"{region_name}/hex-field.bin",
+        # Paths are relative to the manifest (which lives under /data/); the
+        # frontend prepends DATA_ROOT to reach them. LODs are listed
+        # finest-first so default rendering hits the highest-detail tier.
+        "lods": [{"resolution": r, "data": data} for r, data in lods],
     }
 
     ordered = sorted(entries.values(), key=lambda r: r["label"])
@@ -306,8 +334,10 @@ def update_manifest(
     print(f"Updated manifest: {manifest_path}")
 
 
-def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
+def run(region_name: str, out_dir: Path, year: int, binning: str) -> None:
     region = get_region(region_name)
+    # Finest-first so the manifest entries roll out in render-order.
+    resolutions = tuple(sorted(region.h3_resolutions, reverse=True))
 
     if binning == "route":
         print(f"Loading routes parquet for {region_name}")
@@ -316,7 +346,7 @@ def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
         # Stream the expansion + binning per-chunk so peak memory stays
         # bounded by chunk size rather than total resampled rows (~700M on
         # an LA-sized metro would otherwise OOM).
-        hexes = aggregate_routes_streaming(routes, region.h3_resolution)
+        hexes_by_res = aggregate_routes_streaming(routes, resolutions)
     elif binning == "midpoint":
         per_state_vectors: list[pd.DataFrame] = []
         for state in region.states:
@@ -335,25 +365,34 @@ def run(region_name: str, out_path: Path, year: int, binning: str) -> None:
 
         flows = pd.concat(per_state_vectors, ignore_index=True)
         print(f"Total directional flows: {len(flows):,}")
-        binned = assign_hex(flows, region.h3_resolution)
-        hexes = aggregate_by_hex(binned)
+        hexes_by_res = aggregate_flows(flows, resolutions)
     else:
         raise SystemExit(f"Unknown binning mode: {binning!r}")
 
-    write_hex_field_binary(
-        hexes,
-        h3_resolution=region.h3_resolution,
-        out_path=out_path,
-    )
+    lod_entries: list[tuple[int, str]] = []
+    for resolution in resolutions:
+        out_path = out_dir / f"hex-field-r{resolution}.bin"
+        write_hex_field_binary(
+            hexes_by_res[resolution],
+            h3_resolution=resolution,
+            out_path=out_path,
+        )
+        # Manifest paths are relative to the manifest, which lives in /data/.
+        lod_entries.append((resolution, f"{region_name}/{out_path.name}"))
 
-    manifest_path = out_path.parent.parent / "manifest.json"
-    update_manifest(manifest_path, region_name, region)
+    manifest_path = out_dir.parent / "manifest.json"
+    update_manifest(manifest_path, region_name, region, lod_entries)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", required=True)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="Output directory; one binary per resolution is written inside.",
+    )
     parser.add_argument("--year", type=int, default=2022)
     parser.add_argument(
         "--binning",

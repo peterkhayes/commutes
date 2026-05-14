@@ -18,8 +18,10 @@ class Region:
     states: tuple[str, ...]
     # (west, south, east, north) in degrees; used as the frontend's initial view.
     bbox: tuple[float, float, float, float]
-    # H3 resolution for hex binning. 7 ≈ 5 km² cells, 8 ≈ 0.7 km².
-    h3_resolution: int
+    # H3 resolutions to bin at, one per LOD. Listed finest-first; the frontend
+    # picks among them based on zoom. r5 ≈ 250 km², r6 ≈ 36 km², r7 ≈ 5 km²,
+    # r8 ≈ 0.7 km². The finest entry is what's shown when fully zoomed in.
+    h3_resolutions: tuple[int, ...]
     # 5-digit state+county FIPS codes defining the metro footprint.
     county_fips: tuple[str, ...]
     # Human-readable label shown in the region dropdown.
@@ -36,7 +38,7 @@ REGIONS: dict[str, Region] = {
     "sf-only": Region(
         states=("ca",),
         bbox=(-122.52, 37.70, -122.35, 37.83),
-        h3_resolution=8,
+        h3_resolutions=(8, 7, 6, 5),
         county_fips=("06075",),  # San Francisco
         label="San Francisco (city)",
         osm_source="california",
@@ -46,7 +48,7 @@ REGIONS: dict[str, Region] = {
     "sf-east-bay": Region(
         states=("ca",),
         bbox=(-122.52, 37.45, -121.85, 37.91),
-        h3_resolution=8,
+        h3_resolutions=(8, 7, 6, 5),
         county_fips=(
             "06001",  # Alameda
             "06075",  # San Francisco
@@ -57,7 +59,7 @@ REGIONS: dict[str, Region] = {
     "sf-bay": Region(
         states=("ca",),
         bbox=(-123.02, 36.89, -121.21, 38.86),
-        h3_resolution=8,
+        h3_resolutions=(8, 7, 6, 5),
         county_fips=(
             "06001",  # Alameda
             "06013",  # Contra Costa
@@ -80,7 +82,7 @@ REGIONS: dict[str, Region] = {
     "la-csa": Region(
         states=("ca",),
         bbox=(-119.6, 33.4, -116.5, 35.2),
-        h3_resolution=8,
+        h3_resolutions=(8, 7, 6, 5),
         county_fips=(
             "06037",  # Los Angeles
             "06059",  # Orange
